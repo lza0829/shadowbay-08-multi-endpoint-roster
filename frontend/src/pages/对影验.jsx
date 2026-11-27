@@ -10,7 +10,7 @@ export default function 对影验() {
   return (
     <div>
       <h2 className="题">对影验</h2>
-      <p className="述">影子已齐、无在途/积压、凭证与最近轮一致 → 通过。</p>
+      <p className="述">按端点维度出验：每个（设备,端点）一行，影子已齐、无在途/积压、凭证一致 → 通过。</p>
       <div className="行">
         <button className="主钮" onClick={刷}>
           重验
@@ -20,6 +20,7 @@ export default function 对影验() {
         <thead>
           <tr>
             <th>设备</th>
+            <th>端点键</th>
             <th>结果</th>
             <th>对齐</th>
             <th>在线</th>
@@ -29,10 +30,13 @@ export default function 对影验() {
         </thead>
         <tbody>
           {rows.map((r) => (
-            <tr key={r.设备键}>
+            <tr key={`${r.设备键}/${r.端点键}`}>
               <td>
                 {r.别名}
                 <div className="淡">{r.设备键}</div>
+              </td>
+              <td>
+                <span className="端签">{r.端点键}</span>
               </td>
               <td className={r.通过 ? "好" : "坏"}>{r.通过 ? "通过" : "未过"}</td>
               <td>{r.对齐态}</td>

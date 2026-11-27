@@ -6,7 +6,21 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from app.db import 连接, 预置目录
-from app.seed import 现在
+from app.seed import 现在, 默认端点
+from app.routers.多端 import api as 多端api
+from app.routers.多端 import (
+    登记端点,
+    登记两端点,
+    端点上报,
+    端点下发,
+    共享影子上报,
+    名册,
+    端影入,
+    端点入,
+    端点批入,
+    端令入,
+    共享上报入,
+)
 
 api = APIRouter()
 
@@ -32,11 +46,14 @@ def 总览():
     c = 连接()
     out = {
         "设备": c.execute("SELECT COUNT(*) n FROM 设备册").fetchone()["n"],
+        "端点": c.execute("SELECT COUNT(*) n FROM 端点表").fetchone()["n"],
         "在线": c.execute("SELECT COUNT(*) n FROM 设备册 WHERE 在线='在线'").fetchone()["n"],
         "影子已齐": c.execute("SELECT COUNT(*) n FROM 影子台 WHERE 对齐态='已齐'").fetchone()["n"],
+        "影子行数": c.execute("SELECT COUNT(*) n FROM 影子台").fetchone()["n"],
         "在途指令": c.execute("SELECT COUNT(*) n FROM 指令廊 WHERE 状态='在途'").fetchone()["n"],
         "积压补投": c.execute("SELECT COUNT(*) n FROM 补投条 WHERE 状态='积压'").fetchone()["n"],
         "凭证轮次": c.execute("SELECT COUNT(*) n FROM 凭证轮").fetchone()["n"],
+        "失败闭": c.execute("SELECT COUNT(*) n FROM 闭台账").fetchone()["n"],
         "空桩": c.execute("SELECT COUNT(*) n FROM 空桩").fetchone()["n"],
     }
     c.close()
@@ -55,6 +72,19 @@ def 空桩列表():
 def 列设备():
     c = 连接()
     rows = [行(r) for r in c.execute("SELECT * FROM 设备册 ORDER BY 更新时 DESC").fetchall()]
+    for r in rows:
+        端们 = [
+            行(x)
+            for x in c.execute(
+                "SELECT 端点键,端点别名 FROM 端点表 WHERE 设备键=? ORDER BY 端点键",
+                (r["设备键"],),
+            ).fetchall()
+        ]
+        r["端点"] = 端们
+        r["端点数"] = len(端们)
+        r["影子行数"] = c.execute(
+            "SELECT COUNT(*) n FROM 影子台 WHERE 设备键=?", (r["设备键"],)
+        ).fetchone()["n"]
     c.close()
     return rows
 
@@ -80,10 +110,16 @@ def 写设备(body: 设备入):
             "INSERT INTO 设备册(设备键,别名,在线,凭证指纹,入册时,更新时) VALUES(?,?,'离线',?,?,?)",
             (body.设备键, body.别名, body.凭证指纹, ts, ts),
         )
+        # 新设备自带 default 端点与其独立影子行（复合主键）
         c.execute(
-            "INSERT INTO 影子台(设备键,期望载荷,上报载荷,对齐态,期望版,上报版,更新时) "
-            "VALUES(?,'{}','{}','未齐',0,0,?)",
-            (body.设备键, ts),
+            "INSERT INTO 端点表(设备键,端点键,端点别名,入册时,更新时) VALUES(?,?,'默认端点',?,?) "
+            "ON CONFLICT(设备键,端点键) DO NOTHING",
+            (body.设备键, 默认端点, ts, ts),
+        )
+        c.execute(
+            "INSERT INTO 影子台(设备键,端点键,期望载荷,上报载荷,对齐态,期望版,上报版,更新时) "
+            "VALUES(?,?,'{}','{}','未齐',0,0,?) ON CONFLICT(设备键,端点键) DO NOTHING",
+            (body.设备键, 默认端点, ts),
         )
     c.commit()
     c.close()
@@ -103,6 +139,7 @@ def 列影子():
 
 class 期望入(BaseModel):
     设备键: str
+    端点键: str = 默认端点
     期望载荷: dict = Field(default_factory=dict)
 
 
@@ -113,24 +150,30 @@ def 写期望(body: 期望入):
         c.close()
         raise HTTPException(400, "设备不在册")
     ts = 现在()
-    影 = c.execute("SELECT * FROM 影子台 WHERE 设备键=?", (body.设备键,)).fetchone()
+    影 = c.execute(
+        "SELECT * FROM 影子台 WHERE 设备键=? AND 端点键=?",
+        (body.设备键, body.端点键),
+    ).fetchone()
     期望文 = json.dumps(body.期望载荷, ensure_ascii=False, sort_keys=True)
     上报文 = 影["上报载荷"] if 影 else "{}"
     对齐 = "已齐" if 期望文 == 上报文 else "未齐"
     版 = (影["期望版"] + 1) if 影 else 1
     c.execute(
-        "INSERT INTO 影子台(设备键,期望载荷,上报载荷,对齐态,期望版,上报版,更新时) VALUES(?,?,?,?,?,?,?) "
-        "ON CONFLICT(设备键) DO UPDATE SET 期望载荷=excluded.期望载荷,对齐态=excluded.对齐态,"
+        "INSERT INTO 影子台(设备键,端点键,期望载荷,上报载荷,对齐态,期望版,上报版,更新时) "
+        "VALUES(?,?,?,?,?,?,?,?) "
+        "ON CONFLICT(设备键,端点键) DO UPDATE SET 期望载荷=excluded.期望载荷,对齐态=excluded.对齐态,"
         "期望版=excluded.期望版,更新时=excluded.更新时",
-        (body.设备键, 期望文, 上报文, 对齐, 版, 影["上报版"] if 影 else 0, ts),
+        (body.设备键, body.端点键, 期望文, 上报文, 对齐, 版,
+         影["上报版"] if 影 else 0, ts),
     )
     c.commit()
     c.close()
-    return {"ok": True, "对齐态": 对齐, "期望版": 版}
+    return {"ok": True, "对齐态": 对齐, "期望版": 版, "端点键": body.端点键}
 
 
 class 上报入(BaseModel):
     设备键: str
+    端点键: str = 默认端点
     上报载荷: dict = Field(default_factory=dict)
 
 
@@ -141,21 +184,26 @@ def 写上报(body: 上报入):
         c.close()
         raise HTTPException(400, "设备不在册")
     ts = 现在()
-    影 = c.execute("SELECT * FROM 影子台 WHERE 设备键=?", (body.设备键,)).fetchone()
+    影 = c.execute(
+        "SELECT * FROM 影子台 WHERE 设备键=? AND 端点键=?",
+        (body.设备键, body.端点键),
+    ).fetchone()
     上报文 = json.dumps(body.上报载荷, ensure_ascii=False, sort_keys=True)
     期望文 = 影["期望载荷"] if 影 else "{}"
     对齐 = "已齐" if 期望文 == 上报文 else "未齐"
     版 = (影["上报版"] + 1) if 影 else 1
     c.execute(
-        "INSERT INTO 影子台(设备键,期望载荷,上报载荷,对齐态,期望版,上报版,更新时) VALUES(?,?,?,?,?,?,?) "
-        "ON CONFLICT(设备键) DO UPDATE SET 上报载荷=excluded.上报载荷,对齐态=excluded.对齐态,"
+        "INSERT INTO 影子台(设备键,端点键,期望载荷,上报载荷,对齐态,期望版,上报版,更新时) "
+        "VALUES(?,?,?,?,?,?,?,?) "
+        "ON CONFLICT(设备键,端点键) DO UPDATE SET 上报载荷=excluded.上报载荷,对齐态=excluded.对齐态,"
         "上报版=excluded.上报版,更新时=excluded.更新时",
-        (body.设备键, 期望文, 上报文, 对齐, 影["期望版"] if 影 else 0, 版, ts),
+        (body.设备键, body.端点键, 期望文, 上报文, 对齐,
+         影["期望版"] if 影 else 0, 版, ts),
     )
     c.execute("UPDATE 设备册 SET 在线='在线', 更新时=? WHERE 设备键=?", (ts, body.设备键))
     c.commit()
     c.close()
-    return {"ok": True, "对齐态": 对齐, "上报版": 版}
+    return {"ok": True, "对齐态": 对齐, "上报版": 版, "端点键": body.端点键}
 
 
 @api.get("/指令廊")
@@ -168,6 +216,7 @@ def 列指令():
 
 class 指令入(BaseModel):
     设备键: str
+    端点键: str = 默认端点
     动作: str
     载荷: dict = Field(default_factory=dict)
     凭证指纹: str | None = None
@@ -185,11 +234,12 @@ def 下发指令(body: 指令入):
     令号 = "CMD-" + uuid.uuid4().hex[:10]
     if 指纹 != 设备["凭证指纹"]:
         c.execute(
-            "INSERT INTO 指令廊(令号,设备键,动作,载荷,状态,凭证指纹,下发时,闭环时,说明) "
-            "VALUES(?,?,?,?,'拒令',?,?,?,?)",
+            "INSERT INTO 指令廊(令号,设备键,端点键,动作,载荷,状态,凭证指纹,下发时,闭环时,说明) "
+            "VALUES(?,?,?,?,?,'拒令',?,?,?,?)",
             (
                 令号,
                 body.设备键,
+                body.端点键,
                 body.动作,
                 json.dumps(body.载荷, ensure_ascii=False),
                 指纹,
@@ -200,35 +250,37 @@ def 下发指令(body: 指令入):
         )
         c.commit()
         c.close()
-        return {"令号": 令号, "状态": "拒令", "说明": "凭证指纹与在册不符"}
+        return {"令号": 令号, "状态": "拒令", "说明": "凭证指纹与在册不符", "端点键": body.端点键}
 
     if 设备["在线"] == "离线":
         c.execute(
-            "INSERT INTO 指令廊(令号,设备键,动作,载荷,状态,凭证指纹,下发时,说明) "
-            "VALUES(?,?,?,?,'在途',?,?,'离线积压')",
-            (令号, body.设备键, body.动作, json.dumps(body.载荷, ensure_ascii=False), 指纹, ts),
+            "INSERT INTO 指令廊(令号,设备键,端点键,动作,载荷,状态,凭证指纹,下发时,闭环时,说明) "
+            "VALUES(?,?,?,?,?,'在途',?,?,'','离线积压')",
+            (令号, body.设备键, body.端点键, body.动作,
+             json.dumps(body.载荷, ensure_ascii=False), 指纹, ts),
         )
         序 = c.execute(
-            "SELECT COALESCE(MAX(序),0)+1 n FROM 补投条 WHERE 设备键=? AND 状态='积压'",
-            (body.设备键,),
+            "SELECT COALESCE(MAX(序),0)+1 n FROM 补投条 WHERE 设备键=? AND 端点键=? AND 状态='积压'",
+            (body.设备键, body.端点键),
         ).fetchone()["n"]
         条号 = "Q-" + uuid.uuid4().hex[:10]
         c.execute(
-            "INSERT INTO 补投条(条号,设备键,令号,序,状态,入条时) VALUES(?,?,?,?,'积压',?)",
-            (条号, body.设备键, 令号, 序, ts),
+            "INSERT INTO 补投条(条号,设备键,端点键,令号,序,状态,入条时) VALUES(?,?,?,?,?,'积压',?)",
+            (条号, body.设备键, body.端点键, 令号, 序, ts),
         )
         c.commit()
         c.close()
-        return {"令号": 令号, "状态": "在途", "说明": "离线积压", "条号": 条号}
+        return {"令号": 令号, "状态": "在途", "说明": "离线积压", "条号": 条号, "端点键": body.端点键}
 
     c.execute(
-        "INSERT INTO 指令廊(令号,设备键,动作,载荷,状态,凭证指纹,下发时,闭环时,说明) "
-        "VALUES(?,?,?,?,'送达',?,?,?,'在线直达')",
-        (令号, body.设备键, body.动作, json.dumps(body.载荷, ensure_ascii=False), 指纹, ts, ts),
+        "INSERT INTO 指令廊(令号,设备键,端点键,动作,载荷,状态,凭证指纹,下发时,闭环时,说明) "
+        "VALUES(?,?,?,?,?,'送达',?,?,?,'在线直达')",
+        (令号, body.设备键, body.端点键, body.动作,
+         json.dumps(body.载荷, ensure_ascii=False), 指纹, ts, ts),
     )
     c.commit()
     c.close()
-    return {"令号": 令号, "状态": "送达", "说明": "在线直达"}
+    return {"令号": 令号, "状态": "送达", "说明": "在线直达", "端点键": body.端点键}
 
 
 @api.get("/补投条")
@@ -266,7 +318,7 @@ def 重连补投(body: 断线入):
     ts = 现在()
     c.execute("UPDATE 设备册 SET 在线='在线', 更新时=? WHERE 设备键=?", (ts, body.设备键))
     条们 = c.execute(
-        "SELECT * FROM 补投条 WHERE 设备键=? AND 状态='积压' ORDER BY 序",
+        "SELECT * FROM 补投条 WHERE 设备键=? AND 状态='积压' ORDER BY 端点键, 序",
         (body.设备键,),
     ).fetchall()
     完成 = []
@@ -326,6 +378,7 @@ def 轮换凭证(body: 轮换入):
 
 @api.get("/对影验")
 def 对影验(设备键: str | None = None):
+    """按端点维度输出：每个 (设备,端点) 一行，影子/在途/积压均落到端点粒度。"""
     c = 连接()
     if 设备键:
         设备们 = c.execute("SELECT * FROM 设备册 WHERE 设备键=?", (设备键,)).fetchall()
@@ -334,43 +387,58 @@ def 对影验(设备键: str | None = None):
     结果 = []
     for d in 设备们:
         键 = d["设备键"]
-        影 = c.execute("SELECT * FROM 影子台 WHERE 设备键=?", (键,)).fetchone()
-        在途 = c.execute(
-            "SELECT COUNT(*) n FROM 指令廊 WHERE 设备键=? AND 状态='在途'", (键,)
-        ).fetchone()["n"]
-        积压 = c.execute(
-            "SELECT COUNT(*) n FROM 补投条 WHERE 设备键=? AND 状态='积压'", (键,)
-        ).fetchone()["n"]
+        影们 = c.execute(
+            "SELECT * FROM 影子台 WHERE 设备键=? ORDER BY 端点键", (键,)
+        ).fetchall()
+        # 无影子行的已登记端点也要露面，避免漏验
+        登记端 = [
+            r["端点键"]
+            for r in c.execute(
+                "SELECT 端点键 FROM 端点表 WHERE 设备键=? ORDER BY 端点键", (键,)
+            ).fetchall()
+        ]
+        端键们 = sorted({*(r["端点键"] for r in 影们), *登记端})
         最近轮 = c.execute(
             "SELECT * FROM 凭证轮 WHERE 设备键=? ORDER BY 生效时 DESC LIMIT 1", (键,)
         ).fetchone()
-        说明 = []
-        ok = True
-        if not 影 or 影["对齐态"] != "已齐":
-            ok = False
-            说明.append("影子未齐")
-        if 在途 > 0:
-            ok = False
-            说明.append(f"仍有{在途}条在途")
-        if 积压 > 0:
-            ok = False
-            说明.append(f"仍有{积压}条积压")
-        if 最近轮 and 最近轮["新指纹"] != d["凭证指纹"]:
-            ok = False
-            说明.append("凭证轮与在册指纹不一致")
-        if ok:
-            说明.append("影子已齐 · 指令无在途积压 · 凭证一致")
-        结果.append(
-            {
-                "设备键": 键,
-                "别名": d["别名"],
-                "通过": ok,
-                "对齐态": 影["对齐态"] if 影 else "无",
-                "在线": d["在线"],
-                "凭证指纹": d["凭证指纹"],
-                "说明": "；".join(说明),
-            }
-        )
+        for 端键 in 端键们:
+            影 = next((r for r in 影们 if r["端点键"] == 端键), None)
+            在途 = c.execute(
+                "SELECT COUNT(*) n FROM 指令廊 WHERE 设备键=? AND 端点键=? AND 状态='在途'",
+                (键, 端键),
+            ).fetchone()["n"]
+            积压 = c.execute(
+                "SELECT COUNT(*) n FROM 补投条 WHERE 设备键=? AND 端点键=? AND 状态='积压'",
+                (键, 端键),
+            ).fetchone()["n"]
+            说明 = []
+            ok = True
+            if not 影 or 影["对齐态"] != "已齐":
+                ok = False
+                说明.append("影子未齐")
+            if 在途 > 0:
+                ok = False
+                说明.append(f"仍有{在途}条在途")
+            if 积压 > 0:
+                ok = False
+                说明.append(f"仍有{积压}条积压")
+            if 最近轮 and 最近轮["新指纹"] != d["凭证指纹"]:
+                ok = False
+                说明.append("凭证轮与在册指纹不一致")
+            if ok:
+                说明.append("影子已齐 · 指令无在途积压 · 凭证一致")
+            结果.append(
+                {
+                    "设备键": 键,
+                    "别名": d["别名"],
+                    "端点键": 端键,
+                    "通过": ok,
+                    "对齐态": 影["对齐态"] if 影 else "无",
+                    "在线": d["在线"],
+                    "凭证指纹": d["凭证指纹"],
+                    "说明": "；".join(说明),
+                }
+            )
     c.close()
     return 结果
 
@@ -397,6 +465,18 @@ def 演示上报():
 def 演示下发():
     data = _读预置("预置指令")
     return 下发指令(指令入(**data))
+
+
+@api.post("/演示/登记多端")
+def 演示登记多端():
+    """读预置夹具，登记网关下挂的两个端点。"""
+    data = _读预置("预置多端")
+    c = 连接()
+    在册 = c.execute("SELECT 1 FROM 设备册 WHERE 设备键=?", (data["设备键"],)).fetchone()
+    c.close()
+    if not 在册:
+        写设备(设备入(设备键=data["设备键"], 别名="湾口网关八号", 凭证指纹="fp-gw-08"))
+    return 登记两端点(端点批入(**data))
 
 
 @api.post("/演示/对影闭环")
@@ -432,3 +512,91 @@ def 演示对影闭环():
         "旧证拒令": 拒,
         "对影验": 验,
     }
+
+
+@api.post("/演示/多端共册")
+def 演示多端共册():
+    """08 多端共册：网关下挂两端点 → 分别上报（分立影子两行已齐）→ 分别下发 →
+    缺端点下发失败闭（原因码）→ 共享影子互踩对照。"""
+    网关键 = "gw-bay-08"
+    端甲 = "ep-sensor"
+    端乙 = "ep-relay"
+
+    # 网关设备入册
+    写设备(设备入(设备键=网关键, 别名="湾口网关八号", 凭证指纹="fp-gw-08"))
+    # 预置：登记两端点
+    登记端点(端点入(设备键=网关键, 端点键=端甲, 端点别名="传感端点"))
+    登记端点(端点入(设备键=网关键, 端点键=端乙, 端点别名="继电器端点"))
+
+    # 预置：两端点分别上报不同载荷
+    上报甲 = 端点上报(端影入(设备键=网关键, 端点键=端甲, 载荷={"temp": 26.5, "hum": 60}))
+    上报乙 = 端点上报(端影入(设备键=网关键, 端点键=端乙, 载荷={"relay": "on", "mode": "edge"}))
+
+    # 预置：分别下发，令归属各自端点
+    令甲 = 端点下发(端令入(设备键=网关键, 端点键=端甲, 动作="读传感", 载荷={}))
+    令乙 = 端点下发(端令入(设备键=网关键, 端点键=端乙, 动作="合闸", 载荷={"slot": 2}))
+
+    # 失败闭：缺端点键下发必须失败并写原因码
+    缺端响应 = None
+    try:
+        端点下发(端令入(设备键=网关键, 动作="无主令"))
+    except HTTPException as e:
+        缺端响应 = {"状态码": e.status_code, "详情": e.detail}
+
+    # 失败闭：未登记端点
+    未登响应 = None
+    try:
+        端点下发(端令入(设备键=网关键, 端点键="ep-ghost", 动作="幽灵令"))
+    except HTTPException as e:
+        未登响应 = {"状态码": e.status_code, "详情": e.detail}
+
+    # 对照夹具：设备级共享影子，两端点先后上报互相覆盖，只剩一行
+    共甲 = 共享影子上报(共享上报入(设备键=网关键, 端点键=端甲, 载荷={"temp": 26.5}))
+    共乙 = 共享影子上报(共享上报入(设备键=网关键, 端点键=端乙, 载荷={"relay": "on"}))
+
+    c = 连接()
+    分立行数 = c.execute(
+        "SELECT COUNT(*) n FROM 影子台 WHERE 设备键=?", (网关键,)
+    ).fetchone()["n"]
+    共享行数 = c.execute(
+        "SELECT COUNT(*) n FROM 共享影子 WHERE 设备键=?", (网关键,)
+    ).fetchone()["n"]
+    令归属 = [
+        行(r)
+        for r in c.execute(
+            "SELECT 令号,端点键,动作,状态 FROM 指令廊 WHERE 设备键=? ORDER BY 下发时",
+            (网关键,),
+        ).fetchall()
+    ]
+    闭账 = [
+        行(r)
+        for r in c.execute(
+            "SELECT 场景,原因码,端点键,详情 FROM 闭台账 WHERE 设备键=? ORDER BY 记时",
+            (网关键,),
+        ).fetchall()
+    ]
+    c.close()
+
+    册 = 名册单行(网关键)
+    return {
+        "ok": True,
+        "设备键": 网关键,
+        "端点": [端甲, 端乙],
+        "分立上报": [上报甲, 上报乙],
+        "分别下发": [令甲, 令乙],
+        "缺端点失败闭": 缺端响应,
+        "未登记失败闭": 未登响应,
+        "共享影子对照": {"首报": 共甲, "末报": 共乙, "共享影子行数": 共享行数},
+        "分立影子行数": 分立行数,
+        "令归属": 令归属,
+        "闭台账": 闭账,
+        "名册口": 册,
+    }
+
+
+def 名册单行(设备键: str) -> dict:
+    rows = 名册(设备键=设备键)
+    return rows[0] if rows else {}
+
+
+api.include_router(多端api)

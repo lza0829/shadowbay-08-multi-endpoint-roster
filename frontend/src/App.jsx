@@ -7,10 +7,12 @@ import 指令廊 from "./pages/指令廊.jsx";
 import 断线补投 from "./pages/断线补投.jsx";
 import 凭证轮 from "./pages/凭证轮.jsx";
 import 对影验 from "./pages/对影验.jsx";
+import 多端共册 from "./pages/多端共册.jsx";
 
 const 链 = [
   ["/", "入口"],
   ["/设备册", "设备册"],
+  ["/多端共册", "多端共册"],
   ["/影子台", "影子台"],
   ["/指令廊", "指令廊"],
   ["/断线补投", "断线补投"],
@@ -44,6 +46,7 @@ export default function App() {
         <Routes>
           <Route path="/" element={<入口 />} />
           <Route path="/设备册" element={<设备册 />} />
+          <Route path="/多端共册" element={<多端共册 />} />
           <Route path="/影子台" element={<影子台 />} />
           <Route path="/指令廊" element={<指令廊 />} />
           <Route path="/断线补投" element={<断线补投 />} />

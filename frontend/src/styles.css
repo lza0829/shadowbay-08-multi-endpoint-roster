@@ -238,3 +238,69 @@ th { color: var(--mute); font-weight: 600; font-size: 0.8rem; }
   .影缝 { writing-mode: horizontal-tb; flex-direction: row; padding: 0.2rem 0; }
   .顶骨 { text-align: left; max-width: none; }
 }
+
+/* 多端共册：端点维度组件 */
+.端簇 { display: flex; flex-wrap: wrap; gap: 0.35rem; }
+.端签 {
+  display: inline-block;
+  font-family: var(--mono);
+  font-size: 0.78rem;
+  padding: 0.12rem 0.5rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: rgba(127, 147, 168, 0.12);
+  color: var(--steel);
+  white-space: nowrap;
+}
+.端签 em { font-style: normal; }
+.卡片 {
+  margin: 0.8rem 0;
+  padding: 0.9rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg2);
+}
+.卡题 {
+  font-family: var(--display);
+  font-size: 0.9rem;
+  color: var(--copper);
+  margin-bottom: 0.6rem;
+}
+.小节 {
+  margin: 1.4rem 0 0.6rem;
+  font-family: var(--display);
+  font-size: 1rem;
+  color: var(--phosphor);
+}
+.码块 {
+  margin: 0;
+  max-height: 260px;
+  overflow: auto;
+  font-family: var(--mono);
+  font-size: 0.8rem;
+  color: var(--ink);
+  white-space: pre;
+}
+.因码 {
+  font-family: var(--mono);
+  font-size: 0.78rem;
+  padding: 0.1rem 0.45rem;
+  border-radius: 4px;
+  background: rgba(227, 93, 74, 0.16);
+  color: var(--bad);
+}
+button.坏钮 {
+  border-color: rgba(227, 93, 74, 0.55);
+  color: var(--bad);
+}
+input {
+  background: var(--bg2);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--ink);
+  padding: 0.5rem 0.7rem;
+  font-family: var(--mono);
+  font-size: 0.85rem;
+  min-width: 140px;
+}
+input:focus { outline: 1px solid var(--copper); }
